@@ -55,6 +55,11 @@ func (m *mockClient) CreateTenant(ctx context.Context, tenant *Tenant) (*Tenant,
 	return createdTenant, nil
 }
 
+func (m *mockClient) CreateOrGetTenant(ctx context.Context, tenant *Tenant) (*Tenant, bool, error) {
+	created, err := m.CreateTenant(ctx, tenant)
+	return created, true, err
+}
+
 func (m *mockClient) GetTenant(ctx context.Context, name string) (*Tenant, error) {
 	if m.failTenantGet {
 		return nil, fmt.Errorf("simulated get tenant failure")
@@ -116,6 +121,10 @@ func (m *mockClient) CreateUser(ctx context.Context, tenantName string, user *Us
 	}
 	m.createdUsers = append(m.createdUsers, createdUser)
 	return createdUser, nil
+}
+
+func (m *mockClient) UpdateUserPassword(ctx context.Context, userID, password string) error {
+	return nil
 }
 
 func (m *mockClient) GetUser(ctx context.Context, tenantName, userID string) (*User, error) {

@@ -611,3 +611,17 @@ func (mr *MockClientInterfaceMockRecorder) UpdateTenant(ctx, tenant any) *gomock
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateTenant", reflect.TypeOf((*MockClientInterface)(nil).UpdateTenant), ctx, tenant)
 }
+
+// UpdateUserPassword mocks base method.
+func (m *MockClientInterface) UpdateUserPassword(ctx context.Context, userID, password string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateUserPassword", ctx, userID, password)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpdateUserPassword indicates an expected call of UpdateUserPassword.
+func (mr *MockClientInterfaceMockRecorder) UpdateUserPassword(ctx, userID, password any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateUserPassword", reflect.TypeOf((*MockClientInterface)(nil).UpdateUserPassword), ctx, userID, password)
+}

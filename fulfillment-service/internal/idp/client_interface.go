@@ -33,6 +33,7 @@ type ClientInterface interface {
 	AddUserToOrganization(ctx context.Context, tenantName string, userID string) error
 	CreateUserInRealm(ctx context.Context, user *User) (*User, error)
 	CreateUser(ctx context.Context, tenantName string, user *User) (*User, error)
+	UpdateUserPassword(ctx context.Context, userID, password string) error
 	GetUser(ctx context.Context, tenantName, userID string) (*User, error)
 	ListUsers(ctx context.Context, tenantName string) ([]*User, error)
 	DeleteUserFromOrganization(ctx context.Context, tenantName, userID string) error

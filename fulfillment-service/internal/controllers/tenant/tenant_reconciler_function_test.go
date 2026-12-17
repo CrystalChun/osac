@@ -263,6 +263,8 @@ var _ = Describe("IDP Sync", func() {
 		ctx = context.Background()
 		ctrl = gomock.NewController(GinkgoT())
 		mockClient = idp.NewMockClientInterface(ctrl)
+		mockClient.EXPECT().GetUserByUsername(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
+		mockClient.EXPECT().UpdateUserPassword(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 
 		idpManager, err = idp.NewTenantManager().
 			SetLogger(logger).
@@ -700,6 +702,8 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 		ctrl = gomock.NewController(GinkgoT())
 		mockClient = idp.NewMockClientInterface(ctrl)
 
+		mockClient.EXPECT().GetUserByUsername(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
+		mockClient.EXPECT().UpdateUserPassword(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 		idpManager, err = idp.NewTenantManager().
 			SetLogger(logger).
 			SetClient(mockClient).
@@ -1204,6 +1208,8 @@ var _ = Describe("Deletion", func() {
 		ctrl = gomock.NewController(GinkgoT())
 		mockClient = idp.NewMockClientInterface(ctrl)
 		mockProjectsClient = NewMockProjectsClient(ctrl)
+		mockClient.EXPECT().GetUserByUsername(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
+		mockClient.EXPECT().UpdateUserPassword(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 
 		idpManager, err = idp.NewTenantManager().
 			SetLogger(logger).

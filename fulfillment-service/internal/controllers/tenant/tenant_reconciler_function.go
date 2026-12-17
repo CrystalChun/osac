@@ -385,7 +385,7 @@ func (t *task) syncToIDP(ctx context.Context) error {
 			BreakGlassPassword:      breakGlassPassword,
 		}
 
-		credentials, err := t.r.idpManager.CreateTenant(ctx, config)
+		credentials, err := t.r.idpManager.CreateOrUpdateTenant(ctx, config)
 		if err != nil {
 			t.tenant.GetStatus().SetState(privatev1.TenantState_TENANT_STATE_PENDING)
 			t.tenant.GetStatus().SetMessage(fmt.Sprintf("Tenant creation in IDP failed: %v", err))

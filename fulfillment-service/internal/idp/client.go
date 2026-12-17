@@ -158,19 +158,29 @@ func isConflictError(err error) bool {
 // CreateTenant creates a new tenant (Keycloak organization in the configured realm).
 // Returns the created tenant with server-assigned ID and any server defaults.
 func (c *Client) CreateTenant(ctx context.Context, tenant *Tenant) (*Tenant, error) {
+	result, _, err := c.CreateOrGetTenant(ctx, tenant)
+	return result, err
+}
+
+// CreateOrGetTenant creates a tenant, or returns the existing tenant when the
+// provider reports a name conflict. The created result lets callers safely
+// decide whether they own rollback of the tenant.
+func (c *Client) CreateOrGetTenant(ctx context.Context, tenant *Tenant) (*Tenant, bool, error) {
 	kcOrg := toKeycloakOrganization(tenant)
 	response, err := c.httpClient.DoRequest(ctx, http.MethodPost, fmt.Sprintf("/admin/realms/%s/organizations", c.realmName), kcOrg)
 	if err != nil {
 		if isConflictError(err) {
-			return c.GetTenant(ctx, tenant.Name)
+			result, getErr := c.GetTenant(ctx, tenant.Name)
+			return result, false, getErr
 		}
-		return nil, fmt.Errorf("failed to create organization: %w", err)
+		return nil, false, fmt.Errorf("failed to create organization: %w", err)
 	}
 	response.Body.Close()
 
 	// Keycloak's POST /admin/realms returns 201 with no body, so we fetch the created organization
 	// to get the server-assigned ID and verify the organization was actually created
-	return c.GetTenant(ctx, tenant.Name)
+	result, err := c.GetTenant(ctx, tenant.Name)
+	return result, true, err
 }
 
 // GetTenant retrieves a tenant (Keycloak organization in the configured realm) by name.
@@ -308,6 +318,28 @@ func (c *Client) CreateUser(ctx context.Context, tenantName string, user *User) 
 	}
 
 	return createdUser, nil
+}
+
+// UpdateUserPassword replaces the password credential for a realm user.
+// This is intentionally narrower than a generic user update so callers cannot
+// accidentally overwrite unrelated user attributes while repairing credentials.
+func (c *Client) UpdateUserPassword(ctx context.Context, userID, password string) error {
+	if userID == "" {
+		return errors.New("user ID is required")
+	}
+	if password == "" {
+		return errors.New("password is required")
+	}
+	temporary := true
+	response, err := c.httpClient.DoRequest(ctx,
+		http.MethodPut,
+		fmt.Sprintf("/admin/realms/%s/users/%s", c.realmName, url.PathEscape(userID)),
+		&keycloakUser{Credentials: []*keycloakCred{{Type: "password", Value: password, Temporary: &temporary}}})
+	if err != nil {
+		return fmt.Errorf("failed to update user password: %w", err)
+	}
+	response.Body.Close()
+	return nil
 }
 
 // GetUser retrieves a user by ID from the realm.

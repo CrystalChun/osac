@@ -121,7 +121,7 @@ var _ = Describe("Client conflict handling", func() {
 				Expect(r.URL.Query().Get("exact")).To(Equal("true"))
 				w.Header().Set("Content-Type", "application/json")
 				json.NewEncoder(w).Encode([]keycloakUser{
-					{ID: "user-456", Username: "shared-osac-break-glass", Email: "break-glass@shared.osac.local"},
+					{ID: "user-456", Username: "shared-osac-break-glass", Email: "break-glass@shared.osac.local", FirstName: "OSAC", LastName: "Break-Glass"},
 				})
 			})
 
@@ -204,7 +204,6 @@ var _ = Describe("Client conflict handling", func() {
 			mux.HandleFunc("POST /admin/realms/osac/organizations/org-123/members", func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusConflict)
 			})
-
 			err := client.AddUserToOrganization(ctx, "shared", "user-456")
 			Expect(err).ToNot(HaveOccurred())
 		})
@@ -334,11 +333,24 @@ var _ = Describe("Client conflict handling", func() {
 			mux.HandleFunc("GET /admin/realms/osac/users", func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				json.NewEncoder(w).Encode([]keycloakUser{
-					{ID: "user-456", Username: "shared-osac-break-glass", Email: "break-glass@shared.osac.local"},
+					{ID: "user-456", Username: "shared-osac-break-glass", Email: "break-glass@shared.osac.local", FirstName: "OSAC", LastName: "Break-Glass"},
 				})
 			})
 			mux.HandleFunc("POST /admin/realms/osac/organizations/org-123/members", func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusConflict)
+			})
+			mux.HandleFunc("PUT /admin/realms/osac/users/user-456", func(w http.ResponseWriter, r *http.Request) {
+				var user keycloakUser
+				Expect(json.NewDecoder(r.Body).Decode(&user)).To(Succeed())
+				Expect(user.Credentials).To(HaveLen(1))
+				Expect(user.Credentials[0].Type).To(Equal("password"))
+				Expect(user.Credentials[0].Value).To(Equal(testTempPassword))
+				Expect(*user.Credentials[0].Temporary).To(BeTrue())
+				w.WriteHeader(http.StatusNoContent)
+			})
+			mux.HandleFunc("GET /admin/realms/osac/organizations/shared/members", func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode([]keycloakUser{})
 			})
 			mux.HandleFunc("GET /admin/realms/osac/roles/", func(w http.ResponseWriter, r *http.Request) {
 				if strings.HasSuffix(r.URL.Path, "/tenant-idp-manager") {

@@ -30,6 +30,10 @@ type TenantManager struct {
 	client ClientInterface
 }
 
+type tenantCreateOrGetter interface {
+	CreateOrGetTenant(ctx context.Context, tenant *Tenant) (*Tenant, bool, error)
+}
+
 // TenantManagerBuilder builds the manager.
 type TenantManagerBuilder struct {
 	logger *slog.Logger
@@ -129,6 +133,17 @@ type BreakGlassCredentials struct {
 // CreateTenant creates a complete IdP tenant setup with a break-glass account.
 // Returns the break-glass account credentials and error.
 func (m *TenantManager) CreateTenant(ctx context.Context, config *TenantConfig) (*BreakGlassCredentials, error) {
+	return m.createOrUpdateTenant(ctx, config)
+}
+
+// CreateOrUpdateTenant ensures the IdP tenant and its controller-owned
+// break-glass account exist and agree with the password supplied by the
+// fulfillment Secret.
+func (m *TenantManager) CreateOrUpdateTenant(ctx context.Context, config *TenantConfig) (*BreakGlassCredentials, error) {
+	return m.createOrUpdateTenant(ctx, config)
+}
+
+func (m *TenantManager) createOrUpdateTenant(ctx context.Context, config *TenantConfig) (*BreakGlassCredentials, error) {
 	if config == nil {
 		return nil, errors.New("TenantConfig is mandatory")
 	}
@@ -138,7 +153,8 @@ func (m *TenantManager) CreateTenant(ctx context.Context, config *TenantConfig) 
 	)
 
 	var (
-		// Track if the tenant was created in case of error and rollback is needed
+		// Track if this invocation created the tenant. An adopted tenant must
+		// never be deleted if a later repair step fails.
 		tenantCreated bool
 		credentials   *BreakGlassCredentials
 		err           error
@@ -166,11 +182,11 @@ func (m *TenantManager) CreateTenant(ctx context.Context, config *TenantConfig) 
 		Enabled:     enabled,
 		Domains:     config.Domains,
 	}
-	createdTenant, err := m.client.CreateTenant(ctx, tenant)
+	createdTenant, created, err := m.createOrGetTenant(ctx, tenant)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create tenant in IdP: %w", err)
 	}
-	tenantCreated = true
+	tenantCreated = created
 	m.logger.InfoContext(ctx, "Tenant created in IdP",
 		slog.String("tenant", createdTenant.Name),
 	)
@@ -178,8 +194,9 @@ func (m *TenantManager) CreateTenant(ctx context.Context, config *TenantConfig) 
 		return nil, nil
 	}
 
-	// Step 2: Create break-glass account
-	credentials, err = m.createBreakGlassAccount(ctx, config)
+	// Step 2: Ensure the break-glass account. The same path handles both a
+	// newly created tenant and a tenant adopted after a previous attempt.
+	credentials, err = m.ensureBreakGlassAccount(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create break-glass account: %w", err)
 	}
@@ -188,6 +205,14 @@ func (m *TenantManager) CreateTenant(ctx context.Context, config *TenantConfig) 
 		slog.String("tenant", createdTenant.Name),
 	)
 	return credentials, nil
+}
+
+func (m *TenantManager) createOrGetTenant(ctx context.Context, tenant *Tenant) (*Tenant, bool, error) {
+	if client, ok := m.client.(tenantCreateOrGetter); ok {
+		return client.CreateOrGetTenant(ctx, tenant)
+	}
+	created, err := m.client.CreateTenant(ctx, tenant)
+	return created, true, err
 }
 
 // UpdateTenant updates an existing tenant in the identity provider. It fetches the current
@@ -271,17 +296,11 @@ func BreakGlassEmail(tenant string) string {
 	return fmt.Sprintf("break-glass@%s.osac.local", tenant)
 }
 
-// createBreakGlassAccount creates the break-glass account for a tenant.
-// Returns the break-glass credentials and error.
-// The break-glass account is a built-in OSAC user with limited privileges (idp-manager role)
-// that can manage IdP configuration and roles.
-func (m *TenantManager) createBreakGlassAccount(ctx context.Context, config *TenantConfig) (*BreakGlassCredentials, error) {
-	// Set defaults if not provided
+func (m *TenantManager) ensureBreakGlassAccount(ctx context.Context, config *TenantConfig) (*BreakGlassCredentials, error) {
 	username := config.BreakGlassUsername
 	if username == "" {
 		username = BreakGlassUsername(config.Name)
 	}
-
 	email := config.BreakGlassEmail
 	if email == "" {
 		email = BreakGlassEmail(config.Name)
@@ -295,41 +314,48 @@ func (m *TenantManager) createBreakGlassAccount(ctx context.Context, config *Ten
 		}
 	}
 
-	user := &User{
-		Username:      username,
-		Email:         email,
-		EmailVerified: true,
-		Enabled:       true,
-		FirstName:     "OSAC",
-		LastName:      "Break-Glass",
-		Credentials: []*Credential{
-			{
-				Type:      "password",
-				Value:     pw,
-				Temporary: true, // User must change password on first login
-			},
-		},
-	}
-
-	createdUser, err := m.client.CreateUser(ctx, config.Name, user)
+	user, err := m.client.GetUserByUsername(ctx, config.Name, username)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to find break-glass account: %w", err)
+	}
+	if user == nil {
+		user, err = m.client.CreateUser(ctx, config.Name, &User{
+			Username: username, Email: email, EmailVerified: true, Enabled: true,
+			FirstName: "OSAC", LastName: "Break-Glass",
+			Credentials: []*Credential{{Type: "password", Value: pw, Temporary: true}},
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to create break-glass account: %w", err)
+		}
+	} else {
+		if user.ID == "" || user.Username != username || user.Email != email ||
+			user.FirstName != "OSAC" || user.LastName != "Break-Glass" {
+			return nil, fmt.Errorf("existing user %q is not the controller-owned break-glass account", username)
+		}
+		members, listErr := m.client.ListUsers(ctx, config.Name)
+		if listErr != nil {
+			return nil, fmt.Errorf("failed to verify break-glass organization membership: %w", listErr)
+		}
+		member := false
+		for _, candidate := range members {
+			if candidate != nil && candidate.ID == user.ID {
+				member = true
+				break
+			}
+		}
+		if !member {
+			if err = m.client.AddUserToOrganization(ctx, config.Name, user.ID); err != nil {
+				return nil, fmt.Errorf("failed to ensure break-glass organization membership: %w", err)
+			}
+		}
+	}
+	// Also reset after a raced CreateUser conflict: the create response does
+	// not identify whether it created or adopted the realm user.
+	if err = m.client.UpdateUserPassword(ctx, user.ID, pw); err != nil {
+		return nil, fmt.Errorf("failed to reset break-glass password: %w", err)
 	}
 
-	credentials := &BreakGlassCredentials{
-		UserID:   createdUser.ID,
-		Username: username,
-		Email:    email,
-		Password: pw,
-	}
-
-	m.logger.InfoContext(ctx, "Break-glass account created for tenant",
-		slog.String("tenant_name", config.Name),
-		slog.String("username", username),
-		slog.String("user_id", createdUser.ID),
-	)
-
-	return credentials, nil
+	return &BreakGlassCredentials{UserID: user.ID, Username: username, Email: email, Password: pw}, nil
 }
 
 // DeleteTenant deletes a tenant from the IdP and all of its resources.
