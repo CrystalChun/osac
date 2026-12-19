@@ -238,7 +238,8 @@ func (s *PrivateRoleBindingsServer) validateRoleBinding(ctx context.Context, cur
 	subject, authenticated := auth.SubjectPresent(ctx)
 	platformAdmin := authenticated && !subject.Tenants.Finite()
 	roleName := role.GetMetadata().GetName()
-	if !platformAdmin && (roleName == auth.CloudProviderAdminRole || roleName == auth.CloudProviderIDPManagerRole) {
+	privilegedRole := roleName == auth.CloudProviderAdminRole || roleName == auth.CloudProviderIDPManagerRole
+	if !platformAdmin && privilegedRole && !allowsSystemCloudProviderAdminBinding(ctx, tenant, roleName) {
 		return status.Errorf(codes.PermissionDenied, "only platform administrators may delegate %s", roleName)
 	}
 	if grants != nil {
@@ -249,8 +250,10 @@ func (s *PrivateRoleBindingsServer) validateRoleBinding(ctx context.Context, cur
 			!auth.IsTenantAdmin(ctx, tenant) {
 			return status.Error(codes.PermissionDenied, "only tenant or platform administrators may delegate tenant-admin to users")
 		}
-		if err := validateRoleRules(s.permissionCatalog, grants, role.GetSpec().GetPermissions()); err != nil {
-			return err
+		if !allowsSystemCloudProviderAdminBinding(ctx, tenant, roleName) {
+			if err := validateRoleRules(s.permissionCatalog, grants, role.GetSpec().GetPermissions()); err != nil {
+				return err
+			}
 		}
 	}
 	if err := s.validateUserSubjects(ctx, candidate, role); err != nil {
@@ -264,6 +267,11 @@ func (s *PrivateRoleBindingsServer) validateRoleBinding(ctx context.Context, cur
 		return err
 	}
 	return validateServiceAccountSubjects(ctx, serviceAccountRefs, candidate.GetMetadata().GetTenant())
+}
+
+func allowsSystemCloudProviderAdminBinding(ctx context.Context, tenant, roleName string) bool {
+	return tenant == auth.SystemTenant && roleName == auth.CloudProviderAdminRole &&
+		auth.AllowsSystemRoleBindingMutation(ctx)
 }
 
 // validateUserSubjects resolves input selectors after tenant assignment and update-mask merging.

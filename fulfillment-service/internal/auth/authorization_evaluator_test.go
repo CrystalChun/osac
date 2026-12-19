@@ -623,6 +623,29 @@ var _ = Describe("Role authorization evaluator", func() {
 			})
 		})
 
+		It("allows the system cloud-provider IdP manager to mutate RoleBindings but not Roles", func(ctx context.Context) {
+			evaluator, err := newTestEvaluator().Build()
+			Expect(err).NotTo(HaveOccurred())
+			identity := &AuthContext{
+				AuthMethod:   "jwt",
+				Issuer:       testRoleIssuer,
+				Username:     "system-osac-break-glass",
+				TokenSubject: "subject,cloud-provider-idp-manager",
+				Organization: []any{SystemTenant},
+			}
+
+			bindingDecision, err := evaluator.Evaluate(ctx, identity,
+				"/osac.public.v1.RoleBindings/Create")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(bindingDecision.Allowed).To(BeTrue())
+			Expect(bindingDecision.AllowSystemRoleBindingMutation).To(BeTrue())
+			Expect(bindingDecision.SubjectTenants).To(Equal([]string{SystemTenant}))
+
+			roleDecision, err := evaluator.Evaluate(ctx, identity, "/osac.public.v1.Roles/Create")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(roleDecision.Allowed).To(BeFalse())
+		})
+
 		Context("With context extensions", func() {
 			It("Uses tenant from context extensions", func(ctx context.Context) {
 				authContext := &AuthContext{
