@@ -69,6 +69,13 @@ var _ = Describe("Whoami command flags", func() {
 		Expect(flag.DefValue).To(Equal("false"))
 	})
 
+	It("Has a --check-cloud-provider-admin flag", func() {
+		cmd := Cmd()
+		flag := cmd.Flags().Lookup("check-cloud-provider-admin")
+		Expect(flag).ToNot(BeNil())
+		Expect(flag.DefValue).To(Equal("false"))
+	})
+
 	It("Accepts no arguments", func() {
 		cmd := Cmd()
 		Expect(cmd.Args).ToNot(BeNil())

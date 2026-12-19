@@ -15,6 +15,7 @@ package whoami
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/exit"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 func Cmd() *cobra.Command {
@@ -67,6 +69,12 @@ func Cmd() *cobra.Command {
 		false,
 		utcFlagHelp,
 	)
+	flags.BoolVar(
+		&runner.args.checkCloudProviderAdmin,
+		"check-cloud-provider-admin",
+		false,
+		checkCloudProviderAdminFlagHelp,
+	)
 
 	return result
 }
@@ -74,10 +82,11 @@ func Cmd() *cobra.Command {
 type runnerContext struct {
 	console *terminal.Console
 	args    struct {
-		showToken       bool
-		showTokenClaims bool
-		rfc3339         bool
-		utc             bool
+		showToken               bool
+		showTokenClaims         bool
+		rfc3339                 bool
+		utc                     bool
+		checkCloudProviderAdmin bool
 	}
 }
 
@@ -116,7 +125,45 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if c.args.checkCloudProviderAdmin {
+		if err := c.displayCloudProviderAdminAccess(ctx, cmd); err != nil {
+			return err
+		}
+	}
 
+	return nil
+}
+
+func (c *runnerContext) displayCloudProviderAdminAccess(ctx context.Context, cmd *cobra.Command) error {
+	settings := config.SettingsFromContext(ctx)
+	conn, err := settings.Connect(ctx, cmd.Flags())
+	if err != nil {
+		return fmt.Errorf("failed to create gRPC connection: %w", err)
+	}
+	defer conn.Close()
+
+	response, err := publicv1.NewSelfSubjectAccessReviewsClient(conn).Create(ctx,
+		publicv1.SelfSubjectAccessReviewsCreateRequest_builder{
+			Object: publicv1.SelfSubjectAccessReview_builder{
+				Metadata: publicv1.Metadata_builder{
+					Name:   "whoami-cloud-provider-admin-check",
+					Tenant: auth.SystemTenant,
+				}.Build(),
+				Spec: publicv1.SelfSubjectAccessReviewSpec_builder{
+					Service: publicv1.Tenants_ServiceDesc.ServiceName,
+					Method:  "Create",
+				}.Build(),
+			}.Build(),
+		}.Build())
+	if err != nil {
+		return fmt.Errorf("failed to check cloud provider admin access: %w", err)
+	}
+
+	if response.GetObject().GetStatus().GetAllowed() {
+		c.console.Infof(ctx, "Cloud provider admin: yes\n")
+	} else {
+		c.console.Infof(ctx, "Cloud provider admin: no\n")
+	}
 	return nil
 }
 
@@ -223,4 +270,8 @@ format used by JSON web tokens. Only applies when {{ bt }}--show-token-claims{{ 
 const utcFlagHelp = `
 _[BOOLEAN]_ - Display the time claims using the UTC time zone. Only applies when
 {{ bt }}--rfc-3339{{ bt }} is used.
+`
+
+const checkCloudProviderAdminFlagHelp = `
+_[BOOLEAN]_ - Check effective server-side Cloud Provider Admin access using a system-tenant authorization review.
 `
